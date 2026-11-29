@@ -22,6 +22,8 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "npm run build && npm run db:up && DATABASE_URL=${DATABASE_URL:-postgresql://observability:observability@localhost:5432/observability} npm run db:migrate && playwright test",
     "test:collector-outage": "bash scripts/test-collector-outage.sh",
+    "test:telemetry-measurement": "node --test scripts/measure-telemetry-recovery.test.mjs",
+    "measure:telemetry-recovery": "bash scripts/measure-telemetry-recovery.sh",
     "test:all": "npm run test:unit && npm run test:e2e",
     "check": "npm run lint && npm run format && npm run test:all && npm run build",
     "test:postgres-outage": "bash scripts/test-postgres-outage.sh",
