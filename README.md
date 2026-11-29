@@ -137,6 +137,7 @@ docker compose logs -f otel-collector prometheus tempo loki grafana
 npm run validate:observability
 npm run smoke:observability
 npm run test:collector-outage
+npm run measure:telemetry-recovery
 ```
 
 `validate:observability` verifica as configuracoes do Compose, Collector,
@@ -149,6 +150,10 @@ alertas de erro, latencia e error budget disparados.
 
 `test:collector-outage` verifica a indisponibilidade e a recuperacao do Collector
 em uma stack isolada. Consulte [`docs/collector-outage.md`](docs/collector-outage.md).
+
+`measure:telemetry-recovery` mede a observacao de traces, logs e metricas antes,
+durante e depois da parada do Collector. Consulte
+[`docs/telemetry-recovery-measurement.md`](docs/telemetry-recovery-measurement.md).
 
 ## Qualidade
 
