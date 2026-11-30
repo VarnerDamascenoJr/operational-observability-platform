@@ -92,7 +92,10 @@ Como usar
 
 9. Integracao com sales-event-project
 --------------------------------------
-[ ] Instrumentar a API Go com OpenTelemetry.
+[x] Instrumentar a API Go com OpenTelemetry.
+    Ja implementado no sales-event-project (main d763fbe): inicializacao OTLP,
+    middleware HTTP, spans de negocio e logs correlacionados. Testes existentes
+    verificam exportacao de traces, metricas e logs para um coletor de teste.
 [ ] Instrumentar o worker Go com OpenTelemetry.
 [ ] Propagar contexto por eventos do RabbitMQ.
 [ ] Correlacionar venda, pagamento, outbox, ticket e email.
