@@ -96,7 +96,10 @@ Como usar
     Ja implementado no sales-event-project (main d763fbe): inicializacao OTLP,
     middleware HTTP, spans de negocio e logs correlacionados. Testes existentes
     verificam exportacao de traces, metricas e logs para um coletor de teste.
-[ ] Instrumentar o worker Go com OpenTelemetry.
+[x] Instrumentar o worker Go com OpenTelemetry.
+    Ja implementado no sales-event-project (main d763fbe): configuracao OTLP,
+    spans de consumo e negocio, e logs correlacionados. Os testes existentes
+    verificam spans de mensagens e exportacao OTLP para um coletor de teste.
 [ ] Propagar contexto por eventos do RabbitMQ.
 [ ] Correlacionar venda, pagamento, outbox, ticket e email.
 [ ] Criar dashboard da jornada de uma venda.
