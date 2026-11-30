@@ -100,7 +100,10 @@ Como usar
     Ja implementado no sales-event-project (main d763fbe): configuracao OTLP,
     spans de consumo e negocio, e logs correlacionados. Os testes existentes
     verificam spans de mensagens e exportacao OTLP para um coletor de teste.
-[ ] Propagar contexto por eventos do RabbitMQ.
+[x] Propagar contexto por eventos do RabbitMQ.
+    Ja implementado no sales-event-project (main d763fbe): injecao e extracao
+    de contexto W3C e metadados de correlacao em mensagens AMQP. Validado com
+    publicacao e consumo por RabbitMQ real em teste isolado.
 [ ] Correlacionar venda, pagamento, outbox, ticket e email.
 [ ] Criar dashboard da jornada de uma venda.
 [ ] Simular confirmacao duplicada de pagamento.
