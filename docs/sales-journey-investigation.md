@@ -41,6 +41,12 @@ docker compose up --build postgres rabbitmq migrate api worker email-retry-worke
 Resultado esperado: o trace mostra spans de API, publish RabbitMQ, consume
 RabbitMQ e worker; os logs usam o mesmo `correlation_id`.
 
+O pagamento pode iniciar outro trace por ser uma nova requisicao HTTP. Pesquise
+ambos pelo mesmo `correlation_id` e `transaction_id` (o `saleId`): o trace da
+venda inclui aceite e reserva, enquanto o trace do pagamento pode continuar
+pela outbox ate a emissao do ticket e o envio de email. O teste de integracao
+do Sales verifica esses dois ramos com Collector e Tempo isolados.
+
 ## Falha controlada
 
 Use um dos cenarios do `sales-event-project`:
