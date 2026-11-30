@@ -104,7 +104,10 @@ Como usar
     Ja implementado no sales-event-project (main d763fbe): injecao e extracao
     de contexto W3C e metadados de correlacao em mensagens AMQP. Validado com
     publicacao e consumo por RabbitMQ real em teste isolado.
-[ ] Correlacionar venda, pagamento, outbox, ticket e email.
+[x] Correlacionar venda, pagamento, outbox, ticket e email.
+    Validado com traces reais no teste de integracao do sales-event-project:
+    venda e pagamento podem iniciar traces distintos com os mesmos IDs de
+    correlacao; a outbox liga pagamento, emissao de ticket e envio de email.
 [ ] Criar dashboard da jornada de uma venda.
 [ ] Simular confirmacao duplicada de pagamento.
 [ ] Simular falha no consumidor ou atraso na fila.
