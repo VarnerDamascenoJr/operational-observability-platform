@@ -108,11 +108,16 @@ Como usar
     Validado com traces reais no teste de integracao do sales-event-project:
     venda e pagamento podem iniciar traces distintos com os mesmos IDs de
     correlacao; a outbox liga pagamento, emissao de ticket e envio de email.
-[ ] Criar dashboard da jornada de uma venda.
-[ ] Simular confirmacao duplicada de pagamento.
-[ ] Simular falha no consumidor ou atraso na fila.
-[ ] Simular falha persistente no envio de email.
+[x] Criar dashboard da jornada de uma venda.
+[x] Simular confirmacao duplicada de pagamento.
+[x] Simular falha no consumidor ou atraso na fila.
+[x] Simular falha persistente no envio de email.
 [ ] Investigar cada cenario na plataforma de observabilidade.
+    Os roteiros de falha e sua execucao local estao registrados em P1.6;
+    P4.2 registra investigacao integrada de venda aprovada e falha de email
+    ou pagamento duplicado, sem comprovar a investigacao de todos os cenarios.
+    Ver docs/portfolio-project-backlog.md no repositorio OptiFlow, P1.2-P1.6
+    e P4.1-P4.2.
 [x] Corrigir e validar a consulta Loki de correlacao documentada para logs OTLP
     do Sales. Em 2026-11-23, `| json` produziu `JSONParserErr` porque o corpo
     das mensagens era texto; filtrar `correlation_id` como metadado retornou
