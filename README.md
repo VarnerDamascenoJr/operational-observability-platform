@@ -13,7 +13,7 @@ pelo OpenTelemetry Collector e armazenada em Prometheus, Tempo e Loki.
 Este projeto adota as convencoes compartilhadas do portfolio para
 `X-Request-ID`, `X-Correlation-ID`, `X-Transaction-ID`, logs, traces, metricas e
 investigacao. A fonte de verdade esta no documento
-[`portfolio-correlation-conventions.md`](https://github.com/VarnerDamascenoJr/OptiFlow/blob/main/docs/portfolio-correlation-conventions.md).
+[correlação entre projetos](https://github.com/VarnerDamascenoJr/OptiFlow/blob/main/docs/observability.md#correlação).
 
 ## Stack inicial
 
