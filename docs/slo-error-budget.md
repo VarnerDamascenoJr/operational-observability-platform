@@ -1,228 +1,106 @@
-# SLO, SLI e error budget
+# SLOs e orçamento de erro
 
-A plataforma modela SLOs como objetivos versionados por servico observado. Cada
-SLO pertence a um projeto e servico do `control_plane`, possui uma janela de
-avaliacao em dias e contem um ou mais SLIs.
+Um SLO define metas por serviço e horizonte de 1 a 90 dias. Cada indicador
+(SLI) mede a fração de eventos bem-sucedidos (`availability`) ou dentro
+do limite de duração (`latency`). A API calcula os resultados com as
+contagens enviadas pelo cliente.
 
-Os SLIs suportados nesta etapa sao:
+## Criar ou atualizar
 
-- `availability`: proporcao de eventos bem-sucedidos sobre eventos validos.
-- `latency`: proporcao de eventos dentro do limite de latencia configurado.
+Use a [API local](../README.md#executar-localmente) e `jq`. Liste as definições
+com `GET /slos`. O exemplo salva o ID para os comandos seguintes.
 
-O calculo nao consulta Prometheus diretamente nesta etapa. A API recebe contagens
-de eventos da janela avaliada. Isso torna o calculo reproduzivel em testes e
-prepara a base para conectar consultas PromQL nas proximas tarefas.
-
-## Criar ou atualizar um SLO
-
-```bash
-curl --request POST 'http://localhost:3000/slos' \
-  --header 'content-type: application/json' \
-  --data '{
-    "project": {
-      "slug": "portfolio-observability",
-      "name": "Portfolio Observability"
-    },
-    "service": {
-      "slug": "operational-observability-platform",
-      "name": "Operational Observability Platform",
-      "environment": "development",
-      "owner": "platform"
-    },
-    "slug": "demo-transaction-slo",
-    "name": "Demo transaction SLO",
-    "description": "SLO demonstrativo para disponibilidade e latencia.",
-    "windowDays": 7,
-    "objectives": [
-      {
-        "type": "availability",
-        "targetPercentage": 99
-      },
-      {
-        "type": "latency",
-        "targetPercentage": 95,
-        "latencyThresholdMilliseconds": 500
-      }
-    ]
-  }'
-```
-
-A operacao e idempotente por `service` e `slug`: uma nova chamada com o mesmo
-slug atualiza nome, descricao, janela e objetivos.
-
-## Listar SLOs
+> Repetir `POST /slos` com o mesmo serviço e `slug` atualiza a definição.
+> Envie todos os objetivos que deseja manter. A remoção de um indicador
+> [apaga também suas janelas](../migrations/0003_create_slo_tables.sql).
 
 ```bash
-curl 'http://localhost:3000/slos'
+api=http://localhost:3103
+slo=$(curl -fsS "$api/slos" -H 'Content-Type: application/json' -d '{
+  "project":{"slug":"portfolio-observability","name":"Portfolio Observability"},
+  "service":{"slug":"operational-observability-platform","name":"Operational Observability Platform","environment":"development"},
+  "slug":"demo-transaction-slo","name":"Transações da demo","windowDays":7,
+  "objectives":[
+    {"type":"availability","targetPercentage":99},
+    {"type":"latency","targetPercentage":95,"latencyThresholdMilliseconds":500}
+  ]
+}' | jq -er '.id')
 ```
+
+Inclua ao menos um indicador, sem repetir tipos. As metas devem ser maiores
+que 0% e menores que 100%. O limite de latência aceita de 1 a 60.000 ms.
 
 ## Avaliar uma janela
 
-```bash
-curl --request POST 'http://localhost:3000/slos/<slo-id>/evaluations' \
-  --header 'content-type: application/json' \
-  --data '{
-    "windowStartedAt": "2026-09-13T00:00:00.000Z",
-    "windowEndedAt": "2026-09-14T00:00:00.000Z",
-    "indicators": {
-      "availability": {
-        "totalEvents": 1000,
-        "goodEvents": 995
-      },
-      "latency": {
-        "totalEvents": 1000,
-        "goodEvents": 940
-      }
-    },
-    "source": {
-      "kind": "fixture",
-      "query": "fixtures/slo/demo-transaction-windows.json",
-      "period": "1d"
-    }
-  }'
-```
-
-Para cada SLI, a plataforma calcula:
-
-```text
-observed_percentage = good_events / total_events * 100
-bad_events = total_events - good_events
-error_budget_total_events = total_events * (1 - target_percentage / 100)
-error_budget_consumed_percentage = bad_events / error_budget_total_events * 100
-error_budget_remaining_percentage = 100 - error_budget_consumed_percentage
-```
-
-`source.kind` identifica se as contagens vieram de entrada `manual`, fixture
-temporal (`fixture`) ou consulta Prometheus (`prometheus`). `source.query` e
-`source.period` preservam a referencia reproduzivel que gerou a janela.
-
-Se `totalEvents` for zero, o status do SLI fica `no_data` e percentuais de
-observacao e error budget ficam nulos. Se o percentual observado ficar abaixo do
-alvo, o status fica `breached`.
-
-## Consultar estado atual
+Informe todos os indicadores cadastrados. Uma nova avaliação do mesmo
+intervalo atualiza as contagens. `source.kind` aceita `manual` (padrão),
+`fixture` ou `prometheus`. Os campos `query` e `period` registram a origem.
+A API não executa PromQL.
 
 ```bash
-curl 'http://localhost:3000/slos/<slo-id>/status'
+curl -fsS "$api/slos/$slo/evaluations" -H 'Content-Type: application/json' -d '{
+  "windowStartedAt":"2026-09-13T00:00:00.000Z",
+  "windowEndedAt":"2026-09-14T00:00:00.000Z",
+  "indicators":{
+    "availability":{"totalEvents":1000,"goodEvents":995},
+    "latency":{"totalEvents":1000,"goodEvents":940}
+  },
+  "source":{"kind":"manual","period":"1d"}
+}'
 ```
 
-O estado geral do SLO e:
+| Indicador       | Meta | Observado | Eventos ruins / permitidos | Consumo | Saldo |
+| --------------- | ---- | --------- | -------------------------- | ------- | ----- |
+| Disponibilidade | 99%  | 99,5%     | 5 / 10                     | 50%     | 50%   |
+| Latência        | 95%  | 94%       | 60 / 50                    | 120%    | −20%  |
 
-- `breached` quando qualquer SLI esta violado;
-- `no_data` quando nao ha janela avaliada ou algum SLI ainda nao possui dados;
-- `ok` quando todos os SLIs avaliados cumprem seus alvos.
+O orçamento permite `total × (1 − meta / 100)` eventos ruins. O consumo é
+`100 × ruins / permitidos`. O saldo é `100 − consumo`.
 
-## Consultar janelas rolantes
+Aqui, `overallStatus` é `breached` porque a latência ficou abaixo da meta.
+Sem eventos, o indicador retorna `no_data` e percentuais nulos. O estado geral
+prioriza `breached`, depois `no_data` e, por último, `ok`.
 
-```bash
-curl 'http://localhost:3000/slos/<slo-id>/rolling-windows?limit=14'
-```
+## Consultar o histórico
 
-A resposta retorna, para cada SLI, as ultimas janelas avaliadas em ordem
-cronologica e um resumo estatistico para acompanhar tendencia operacional:
+Use `GET /slos/{id}` com os sufixos abaixo. Os exemplos mostram os valores padrão.
 
-- `averageObservedPercentage`: media dos percentuais observados nas janelas com
-  dados;
-- `minObservedPercentage`: pior percentual observado na serie;
-- `maxErrorBudgetConsumedPercentage`: maior consumo de error budget observado;
-- `breachedWindows` e `noDataWindows`: quantidade de janelas violadas ou sem
-  dados;
-- `totalEvents`, `totalGoodEvents` e `totalBadEvents`: volume acumulado da serie;
-- `source`: origem reproduzivel usada para calcular cada janela.
+| Sufixo                                        | O que consultar                                                                                       |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `/status`                                     | Última avaliação de cada indicador                                                                    |
+| `/rolling-windows?limit=14`                   | Série cronológica, volumes, média e mínimo observados, consumo máximo e janelas violadas ou sem dados |
+| `/burn-rate?shortWindows=1&longWindows=6`     | Ritmo de consumo recente e sustentado                                                                 |
+| `/process-control?limit=14&baselineWindows=5` | Mudanças na taxa de eventos ruins                                                                     |
+| `/risk-forecast?limit=30&baselineWindows=6`   | Risco de violação na próxima janela e desempenho das previsões anteriores                             |
 
-O `overallStatus` dessa consulta considera o status mais recente de cada SLI.
-Assim, a plataforma separa duas leituras: o estado atual do SLO e a trajetoria
-recente que levou ate ele.
+### Ritmo de consumo
 
-## Consultar burn rate multi-janela
+O `burnRate` divide o percentual consumido pelo esperado para o tempo coberto
+em relação ao horizonte do SLO. Em um dia de um SLO de sete dias, o esperado
+é cerca de 14,29%. Consumir 50% representa um ritmo de aproximadamente 3,5.
 
-```bash
-curl 'http://localhost:3000/slos/<slo-id>/burn-rate?shortWindows=1&longWindows=6'
-```
+| Severidade | Condição                                                |
+| ---------- | ------------------------------------------------------- |
+| `page`     | Curta ≥ 4 e longa ≥ 2                                   |
+| `warning`  | Apenas uma atinge seu limiar                            |
+| `watch`    | Nenhuma atinge seu limiar, mas alguma chega a 1 ou mais |
+| `ok`       | Ritmos disponíveis abaixo de 1                          |
+| `no_data`  | Ambos indisponíveis                                     |
 
-Burn rate mede a velocidade de consumo do error budget em relacao ao ritmo
-esperado para o horizonte do SLO. Um burn rate `1` significa que a janela esta
-consumindo exatamente o orçamento proporcional esperado; `4` significa consumo
-quatro vezes mais rapido.
+O [alerta do Prometheus](symptom-alerts.md#consumo-acelerado-de-error-budget)
+usa a última avaliação e até seis avaliações recentes, mesmo que a consulta
+à API use outros parâmetros.
 
-A API agrega as ultimas janelas avaliadas de cada SLI em dois recortes:
+### Anomalias e previsão
 
-- `shortWindow`: janela curta, sensivel a degradacao recente;
-- `longWindow`: janela longa, usada para confirmar se a degradacao e sustentada.
+- **Controle de processo.** A média móvel exponencial (EWMA) compara as janelas
+  seguintes com as primeiras `baselineWindows` com dados. `lambda` pondera a observação
+  recente e `sigmaMultiplier` ajusta o limite superior. Uma sequência de
+  `sustainedWindows` violações indica `sustained_shift` (`warning`). Picos isolados
+  geram `isolated_spike` (`watch`). Anexe o objeto `evidence` ao incidente.
+- **Previsão.** Nas últimas janelas com dados, a probabilidade estimada é
+  `(violações + 1) / (janelas + 2)`. `riskThreshold` define o corte de risco.
+  Confira `nextWindowViolationProbability`, a severidade e o `backtest`
+  histórico com calibração, `brierScore`, falsos positivos e falsos negativos.
 
-A severidade combina os dois recortes:
-
-- `page`: `shortWindow.burnRate >= 4` e `longWindow.burnRate >= 2`;
-- `warning`: apenas um dos dois recortes passou do limiar de escalacao;
-- `watch`: algum recorte esta acima de `1`, mas ainda abaixo da escalacao;
-- `ok`: consumo dentro do ritmo esperado;
-- `no_data`: nao ha eventos avaliados suficientes.
-
-O endpoint tambem informa, por janela, eventos totais, eventos bons, eventos
-ruins, percentual observado, percentual de error budget consumido, percentual de
-budget esperado para o tempo coberto e a interpretacao operacional.
-
-## Consultar controle estatistico de processo
-
-```bash
-curl 'http://localhost:3000/slos/<slo-id>/process-control?limit=14&baselineWindows=5'
-```
-
-O controle estatistico de processo usa EWMA sobre a taxa de eventos ruins das
-janelas avaliadas. As primeiras `baselineWindows` janelas formam a linha de base;
-as janelas seguintes sao comparadas contra um limite superior de controle.
-
-Parametros principais:
-
-- `limit`: quantidade maxima de janelas recentes usadas na analise;
-- `baselineWindows`: quantidade de janelas iniciais usadas para estimar media e
-  desvio padrao historicos;
-- `lambda`: peso do EWMA para a janela mais recente;
-- `sigmaMultiplier`: multiplicador do desvio padrao no limite de controle;
-- `sustainedWindows`: quantidade de violacoes consecutivas para classificar
-  mudanca sustentada.
-
-A resposta diferencia:
-
-- `normal`: serie recente dentro do limite historico;
-- `isolated_spike`: uma violacao isolada, boa para acompanhar recorrencia;
-- `sustained_shift`: violacoes consecutivas, boa candidata a evidencia de
-  incidente.
-
-Cada anomalia inclui um objeto `evidence` com `type: "note"`, titulo e
-descricao. Esse objeto pode ser anexado ao incidente via
-`POST /incidents/<incident-id>/evidence`.
-
-## Prever risco operacional proximo
-
-```bash
-curl 'http://localhost:3000/slos/<slo-id>/risk-forecast?limit=30&baselineWindows=6'
-```
-
-A previsao de risco usa um baseline simples antes de qualquer modelo
-sofisticado: a probabilidade da proxima janela violar o SLO e estimada pela
-frequencia suavizada de violacoes nas `baselineWindows` janelas avaliadas mais
-recentes.
-
-Parametros principais:
-
-- `limit`: quantidade maxima de janelas recentes usadas no historico;
-- `baselineWindows`: quantidade de janelas usadas em cada estimativa;
-- `riskThreshold`: probabilidade minima para classificar uma previsao como
-  violacao esperada.
-
-A resposta inclui:
-
-- `nextWindowViolationProbability`: probabilidade prevista de violacao na
-  proxima janela;
-- `severity`: `low`, `elevated`, `high` ou `no_data`;
-- `backtest`: simulacao walk-forward com probabilidades previstas para janelas
-  historicas;
-- `averagePredictedProbability`, `observedViolationRate`, `calibrationError` e
-  `brierScore`: metricas de calibracao da previsao;
-- `falsePositiveCount` e `falseNegativeCount`: previsoes incorretas registradas
-  no historico sintetico usado no backtest.
-
-Esse endpoint complementa os alertas reativos: ele responde qual e o risco de
-violacao antes da proxima janela fechar e deixa a qualidade da previsao
-avaliavel no proprio payload.
+Veja os [cálculos](../src/slo/slo.calculations.ts) e os [limites dos parâmetros](../src/slo/slo.validation.ts).
