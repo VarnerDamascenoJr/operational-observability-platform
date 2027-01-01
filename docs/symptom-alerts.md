@@ -1,212 +1,129 @@
-# Alertas baseados em sintomas
+# Alertas e incidentes
 
-Os alertas locais partem de sintomas visiveis para o usuario ou para a jornada de
-negocio. Eles evitam causas internas como criterio primario. A primeira acao de
-resposta sempre deve confirmar impacto no dashboard, depois navegar para trace e
-logs correlacionados.
-
-As regras ficam em
-`observability/prometheus/rules/operational-alerts.yml` e sao carregadas pelo
-Prometheus local. Os limiares desta etapa foram escolhidos para a demonstracao
-local da API `/demo/transactions`. A regra de erro usa contadores e a regra de
-latencia usa histogramas Prometheus com p95 em janela curta. Em um ambiente real,
-elas devem ser calibradas com historico de trafego e objetivos do servico.
+Comece por [alertas ativos](http://localhost:3103/alerts?status=firing).
+Anote serviço, ambiente, rota e horário. Confirme o impacto no Grafana e
+[correlacione traces e logs](correlation.md). Se vários alertas descreverem
+o mesmo impacto, abra um incidente e anexe os demais como evidências.
 
 ## Erro HTTP alto
 
-Alerta: `OOPHighHttpErrorRate`
+**`OOPHighHttpErrorRate` · warning** — mais de 20% das requisições de uma
+rota retornaram 5xx desde o início do processo. A regra exclui `/metrics`.
 
-Severidade: `warning`
+No [painel técnico](http://localhost:3001/d/oop-service-technical), localize
+a rota e abra um trace com erro. Compare o início das falhas com implantações
+recentes e confira a dependência. Após a correção, confirme a queda de novos
+5xx e a retomada dos sucessos. O contador acumulado pode manter o alerta ativo.
 
-Sintoma: mais de 20% das requisicoes acumuladas de uma rota na execucao local
-atual retornaram 5xx.
+<a name="latencia-http-alta"></a>
 
-Causa provavel inicial:
+## Latência HTTP alta
 
-- dependencia externa indisponivel;
-- erro de validacao tratado como falha de servidor;
-- regressao recente em uma rota especifica.
+**`OOPHighHttpLatency` · warning** — p95 da rota acima de 100 ms nos últimos
+cinco minutos, excluindo `/metrics`. Compare a média e o p95 em
+[`/metrics/latency-distribution`](http://localhost:3103/metrics/latency-distribution).
+Essa consulta resume o processo. Confira a janela de cinco minutos na
+[regra do Prometheus](http://localhost:9090/alerts).
 
-Primeira acao:
-
-1. Abrir o dashboard `Operational Observability - Service Technical`.
-2. Filtrar `service`, `environment` e a rota afetada.
-3. Copiar um `trace_id` de uma requisicao com erro.
-4. Abrir o trace no Tempo e os logs no Loki pelo mesmo `trace_id`.
-
-Resposta e recuperacao:
-
-1. Se os traces indicarem dependencia indisponivel, siga
-   [Dependencia indisponivel](#dependencia-indisponivel). Caso contrario, compare
-   o inicio das falhas com mudancas recentes e encaminhe ao responsavel pelo
-   servico; use rollback apenas quando houver procedimento autorizado.
-2. Acompanhe respostas 5xx e transacoes bem-sucedidas apos a mitigacao. A regra
-   atual de erro usa contadores acumulados desde o inicio do processo: ela pode
-   permanecer ativa mesmo apos a recuperacao e nao deve ser a unica confirmacao.
-3. Registre a evidencia, a mitigacao e a verificacao no incidente antes de
-   encerra-lo. Se o impacto persistir, acione o responsavel pelo servico.
-
-Cuidado contra duplicidade: se `OOPSloErrorBudgetBurn` tambem estiver disparado,
-trate este alerta como sintoma tecnico da rota e use o alerta de error budget
-para priorizar impacto de negocio.
-
-## Latencia HTTP alta
-
-Alerta: `OOPHighHttpLatency`
-
-Severidade: `warning`
-
-Sintoma: p95 de duracao de requisicoes de uma rota passou do limiar
-demonstrativo.
-
-Causa provavel inicial:
-
-- dependencia lenta;
-- fila ou etapa assincrona demorando mais que o normal;
-- saturacao local do processo ou do banco.
-
-Primeira acao:
-
-1. Abrir o dashboard `Operational Observability - Service Technical`.
-2. Comparar media e p95 em `GET /metrics/latency-distribution`.
-3. Confirmar se a rota afetada e `/demo/transactions` e se ha trafego com
-   `dependency=slow`.
-4. Abrir traces recentes no Tempo e verificar qual span concentra a duracao.
-5. Consultar logs no Loki filtrando pelo `trace_id` do trace lento.
-
-Resposta e recuperacao:
-
-1. Compare o tempo da dependencia com o tempo total do trace. Se a dependencia
-   estiver indisponivel, siga [Dependencia indisponivel](#dependencia-indisponivel);
-   se estiver lenta, envolva seu responsavel e evite aumentar timeouts ou
-   tentativas sem avaliar o impacto no servico.
-2. Apos a mitigacao, acompanhe o p95 na janela de cinco minutos, o volume de
-   requisicoes e os erros. Confirme recuperacao com trafego representativo e
-   registre a evidencia no incidente; se a degradacao persistir, escale ao
-   responsavel pelo servico.
-
-Cuidado contra duplicidade: se erro HTTP alto e latencia alta dispararem juntos,
-comece pela latencia quando a maioria das respostas ainda for 2xx; comece por
-erro quando a rota estiver falhando para usuarios.
-
-## Dependencia indisponivel
-
-Sintoma: requisicoes falham e traces apontam para uma chamada de dependencia
-com erro ou timeout. A indisponibilidade da dependencia e uma hipotese ate ser
-confirmada; erro de aplicacao ou configuracao incorreta podem parecer iguais.
-
-Diagnostico e resposta:
-
-1. Confirme o impacto no dashboard tecnico e no dashboard de transacoes. Anote
-   servico, ambiente e intervalo; nao trate a ausencia de telemetria como prova
-   de recuperacao.
-2. Abra `GET /incidents/<incident-id>/suggestions` quando houver incidente,
-   execute a consulta de traces sugerida no Tempo e consulte os logs do mesmo
-   `trace_id` no Loki. Identifique a dependencia e o erro retornado, sem expor
-   credenciais ou dados sensiveis nas evidencias.
-3. Verifique o estado da dependencia por seus meios de diagnostico autorizados
-   e acione seu responsavel. Quando houver mitigacao ou rollback documentado e
-   autorizado para o servico afetado, aplique-o; nao reinicie servicos nem
-   altere timeouts, retries ou infraestrutura apenas com base neste roteiro.
-4. Confirme a recuperacao com requisicoes representativas, queda de erros,
-   melhora do p95 e transacoes bem-sucedidas. Registre causa, mitigacao e
-   evidencias no incidente. Se o impacto persistir, escale ao responsavel.
-
-No ambiente local de demonstracao, `dependency=unavailable` provoca uma resposta
-503 controlada em `/demo/transactions`; o parametro nao testa uma dependencia
-externa real. Nao use essa simulacao em um ambiente compartilhado ou de
-producao. O exemplo completo esta em
-[Investigacao pelos dashboards locais](dashboard-investigation.md).
+Se predominam respostas 2xx, procure o span mais lento e confira a fila,
+o banco e a dependência. Na demo, verifique `dependency=slow`.
+Se as transações falham, priorize os erros.
 
 ## Consumo acelerado de error budget
 
-Alerta: `OOPSloErrorBudgetBurn`
+**`OOPSloErrorBudgetBurn` · page** — para o mesmo SLI, o ritmo de consumo
+atingiu pelo menos 4 na janela curta e 2 na longa.
 
-Severidade: `page`
+Confira sucessos e degradação no [painel de transações](http://localhost:3001/d/oop-demo-business).
+Compare [ritmo, estado e controle de processo](slo-error-budget.md#consultar-o-histórico).
+Verifique a meta e a data das avaliações antes de atribuir o consumo ao tráfego atual.
+Priorize esse impacto e use os alertas técnicos para localizar a causa.
 
-Sintoma: as janelas curta e longa de um SLI estao consumindo error budget acima
-do ritmo esperado para o horizonte do SLO.
+<a name="queda-de-transacoes-bem-sucedidas"></a>
 
-Causa provavel inicial:
+## Queda de transações bem-sucedidas
 
-- falhas ou lentidao suficientes para violar o alvo do SLO;
-- degradacao curta forte o bastante para elevar a janela curta;
-- degradacao sustentada confirmada pela janela longa;
-- SLO configurado com alvo mais estrito que o comportamento demonstrado.
+**`OOPSuccessfulTransactionsDrop` · warning** — a taxa de sucessos dos últimos
+cinco minutos ficou abaixo de metade da taxa da hora anterior por cinco
+minutos consecutivos. A referência exige pelo menos dez sucessos e exclui
+os cinco minutos atuais.
 
-Primeira acao:
+Compare demanda, falhas e disponibilidade das métricas. Uma queda de volume
+pode refletir menor demanda. Verifique o alvo no Prometheus antes de concluir
+que o serviço caiu.
 
-1. Abrir o dashboard `Operational Observability - Demo Business Transactions`.
-2. Conferir sucesso, falha, degradacao e duracao nas janelas curta e longa.
-3. Consultar `GET /slos/<slo-id>/burn-rate` para confirmar qual SLI esta
-   queimando orçamento rapido demais.
-4. Consultar `GET /slos/<slo-id>/status` para confirmar o estado atual do SLI.
-5. Consultar `GET /slos/<slo-id>/process-control` para separar pico isolado de
-   mudanca sustentada contra o historico recente.
-6. Usar os alertas tecnicos ativos para escolher a rota ou dependencia que deve
-   ser investigada primeiro.
+## Dependência indisponível
 
-Cuidado contra duplicidade: este alerta representa priorizacao por impacto. Se
-alertas tecnicos tambem estiverem ativos, mantenha um unico incidente orientado
-pelo SLO e anexe os alertas de erro ou latencia como evidencias.
+1. No Tempo, identifique o span com erro ou timeout. Confirme a falha no Loki
+   pelo mesmo `trace_id` e verifique a configuração da aplicação.
+2. Acione o responsável pela dependência. Use o procedimento autorizado de
+   mitigação ou rollback do serviço. Avalie o impacto antes de aumentar
+   tentativas ou tempos de espera.
+3. Com tráfego representativo, confirme a recuperação dos sucessos, erros e p95.
+   Ausência de telemetria não comprova recuperação. Se o impacto persistir, escale.
 
-## Anomalia estatistica de processo
+## Roteamento local
 
-Sinal: `GET /slos/<slo-id>/process-control`
+As [regras](../observability/prometheus/rules/operational-alerts.yml) usam
+limiares de demonstração. Calibre-os com o histórico de cada serviço.
+O [Alertmanager](../observability/alertmanager/alertmanager.yml) agrupa por nome,
+serviço e ambiente e envia disparos e resoluções a
+`POST http://host.docker.internal:3103/alerts/webhook`. O destino local não
+notifica pessoas. O webhook não exige autenticação. Se a entrega falhar,
+confira se a API está acessível na porta 3103 e verifique a saúde do banco.
 
-Severidade: `watch` para `isolated_spike`; `warning` para `sustained_shift`.
+O PostgreSQL mantém o último estado por `fingerprint`. Reenvios da mesma
+ocorrência não reabrem alertas resolvidos. Uma ocorrência mais recente pode
+reabri-los. `GET /alerts` lista até 1.000 registros por atualização mais recente.
+Filtre por `status=firing` ou `status=resolved`.
 
-Sintoma: a taxa de eventos ruins saiu do limite historico calculado por EWMA.
+## Registrar um incidente
 
-Causa provavel inicial:
+Com a [API local](../README.md#executar-localmente) e `jq`, abra um caso de
+demonstração. Para associar um SLO, inclua um `sloId` do mesmo serviço.
+`sourceAlert` registra uma cópia do alerta como evidência. A API não valida
+o fingerprint nem sincroniza mudanças posteriores.
 
-- mudanca sustentada de latencia ou erro ainda abaixo de um limiar fixo;
-- pico operacional que merece acompanhamento, mas nao nova pagina imediata;
-- baseline recente pequeno demais para conclusao forte.
+```bash
+api=http://localhost:3103
+incident=$(curl -fsS "$api/incidents" -H 'Content-Type: application/json' -d '{
+  "project":{"slug":"portfolio-observability","name":"Portfolio Observability"},
+  "service":{"slug":"operational-observability-platform","name":"Operational Observability Platform","environment":"development"},
+  "title":"Falhas na transação de demonstração","severity":"warning",
+  "sourceAlert":{"name":"OOPHighHttpErrorRate","severity":"warning","fingerprint":"demo-local"},
+  "hypotheses":[{"statement":"A dependência simulada está indisponível.","confidence":"medium"}]
+}' | jq -er '.id')
+curl -fsS "$api/incidents/$incident/suggestions"
+```
 
-Primeira acao:
+As sugestões fornecem consultas para executar no Tempo e no Loki, de 15 minutos
+antes da detecção até agora ou até o encerramento. Confirme o ambiente.
+A busca usa o slug do serviço e prioriza erros ou spans acima de 100 ms
+conforme o alerta. Nos demais casos, a busca é ampla.
 
-1. Conferir `baseline.meanBadEventPercentage` e `upperControlLimit`.
-2. Se `pattern=sustained_shift`, anexar o objeto `evidence` da anomalia ao
-   incidente ativo.
-3. Cruzar a janela anomalas com dashboards, traces e logs antes de apontar causa
-   raiz.
+`GET /incidents` lista os mais recentes primeiro. `limit` aceita 1 a 100 e
+vale 50 por padrão. Envie `nextCursor` como `cursor` para avançar.
 
-## Queda de transacoes bem-sucedidas
+| Rota                                                        | Uso                                                                    |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `GET /incidents/{id}`                                       | Consultar detalhes, evidências e linha do tempo                        |
+| `PATCH /incidents/{id}`                                     | Atualizar o caso de `open` para `investigating` ou `mitigated`         |
+| `POST /incidents/{id}/evidence`                             | Anexar alerta, painel, trace, log, roteiro ou nota sem dados sensíveis |
+| `POST /incidents/{id}/timeline`                             | Registrar observações e decisões com `type` e `title`                  |
+| `POST /incidents/{id}/hypotheses`                           | Enviar `statement` e `confidence`                                      |
+| `POST /incidents/{id}/hypotheses/{hypothesisId}/confidence` | Enviar `scoreDelta`, `reason` e, opcionalmente, `evidenceId`           |
 
-Alerta: `OOPSuccessfulTransactionsDrop` (`warning`). A taxa de sucessos nos
-ultimos cinco minutos fica abaixo de metade da taxa da hora anterior durante
-cinco minutos. A comparacao so existe com pelo menos dez sucessos na hora de
-referencia. Esta e uma regra de demonstracao: uma queda de demanda normal pode
-dispara-la e a ausencia de metricas deve ser investigada separadamente. Ajuste
-janelas, volume minimo e limiar ao historico e ao servico antes de usa-la fora
-do ambiente local.
+A confiança inicial é 0,25 (`low`), 0,50 (`medium`) ou 0,75 (`high`).
+O ajuste aceita valores de −1 a 1, exceto zero. O resultado fica entre 0 e 1.
+`confidenceHistory` preserva os ajustes. `hypothesisSummary` exclui hipóteses
+rejeitadas e mostra a mais provável e a incerteza restante.
 
-1. Confirmar no dashboard de transacoes se houve queda de demanda ou aumento de
-   falhas; nao presumir indisponibilidade apenas pela queda de volume.
-2. Investigar o servico, os traces e os logs da janela afetada.
+### Encerrar
 
-## Roteamento e estados locais
+Confirme a recuperação. O encerramento exige `rootCause` e `preventiveActions`, grava
+`resolvedAt` e um evento na linha do tempo. Um caso resolvido não pode ser reaberto.
 
-Prometheus envia as regras ao Alertmanager, que agrupa por nome, servico e
-ambiente e envia notificacoes e resolucoes para a API. A configuracao de
-recebedor e local e nao envia notificacoes a pessoas. O Alertmanager usa
-`http://host.docker.internal:3103/alerts/webhook`; execute a API no host com
-`HOST=0.0.0.0 PORT=3103 npm run start` apos subir o banco, aplicar migrations e
-fazer o build. Para outra porta, ajuste explicitamente o arquivo de
-configuracao do Alertmanager. O Prometheus tambem coleta a API na porta 3103.
-O endpoint nao tem autenticacao e destina-se somente a redes locais confiaveis.
-
-`GET /alerts` retorna ate 1000 alertas, ordenados pela ultima atualizacao;
-`GET /alerts?status=firing` ou `?status=resolved` filtra o estado. Cada
-fingerprint identifica o estado mais recente, nao um historico completo.
-Reenvios sao idempotentes, uma resolucao nao e revertida por uma notificacao
-atrasada da mesma ocorrencia e uma ocorrencia com inicio mais recente reabre o
-alerta. Se a API ou o banco estiver indisponivel, o webhook retorna erro e o
-Alertmanager tenta novamente. O armazenamento do Alertmanager fica no volume
-local; a persistencia dos estados da API fica no PostgreSQL.
-
-Para validar a configuracao, a expressao e a entrega real, execute
-`npm run validate:observability` e `npm run smoke:observability` com a API de
-smoke na porta padrao 3103. Os limites sao demonstrativos e a configuracao nao
-substitui roteamento de producao nem escalacao de incidentes.
+```bash
+curl -fsS -X PATCH "$api/incidents/$incident" -H 'Content-Type: application/json' \
+  -d '{"status":"resolved","rootCause":"Falha simulada na demo.","preventiveActions":"Separar o tráfego de teste nas próximas medições."}'
+```

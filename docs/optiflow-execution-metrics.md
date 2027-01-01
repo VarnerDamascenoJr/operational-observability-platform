@@ -1,53 +1,25 @@
-# Metricas de execucao do OptiFlow
+# Execuções do OptiFlow
 
-A plataforma pode coletar o endpoint Prometheus do `OptiFlow` para acompanhar
-execucoes de otimizacao como operacao observavel.
-
-## Pre-requisitos
-
-No repositorio `OptiFlow`, suba a API local:
+Com a [plataforma na porta 3103](../README.md#executar-localmente), abra um
+terminal na raiz do OptiFlow. Em uma rede local confiável, permita que o
+Prometheus alcance a API pela porta 3000.
 
 ```bash
 nvm use
-OPTIFLOW_API_HOST=0.0.0.0 \
-OPTIFLOW_SERVICE_NAME=optiflow-api \
-OPTIFLOW_ENVIRONMENT=local \
-npm run api
+npm ci
+OPTIFLOW_API_HOST=0.0.0.0 OPTIFLOW_SERVICE_NAME=optiflow-api OPTIFLOW_ENVIRONMENT=local npm run api
 ```
 
-Na plataforma, o Prometheus ja possui o target `optiflow-api` apontando para:
-
-```text
-host.docker.internal:3000/metrics
-```
-
-## Dashboard
-
-O Grafana provisiona o dashboard
-`Operational Observability - OptiFlow Execution`, com paineis para:
-
-- execucoes por status e estrategia;
-- duracao da execucao;
-- custo do plano;
-- distancia;
-- atraso;
-- pedidos nao alocados;
-- profundidade da fila local;
-- custo por estrategia.
-
-Os paineis usam labels de baixa cardinalidade (`service`, `environment`,
-`strategy`, `status` e `scenario_id`). IDs de execucao e correlacao devem ser
-consultados nos logs JSON do `OptiFlow`.
-
-## Smoke manual
-
-Com a API do `OptiFlow` e a stack da plataforma rodando:
+Crie uma execução no [console](http://localhost:3000) ou pela
+[API](https://github.com/VarnerDamascenoJr/OptiFlow/blob/main/docs/api.md).
+Em outro terminal, confira a métrica e o alvo. Espere `up = 1` após a coleta.
 
 ```bash
-curl http://localhost:3000/metrics | grep optiflow_optimization_runs_total
-curl --get --data-urlencode 'query=up{job="optiflow-api"}' \
-  http://localhost:9090/api/v1/query
+curl -fsS http://localhost:3000/metrics | grep optiflow_optimization_runs_total
+curl -fsSG --data-urlencode 'query=up{job="optiflow-api"}' http://localhost:9090/api/v1/query
 ```
 
-Abra <http://localhost:3001> com `admin` / `admin` e acesse
-`Operational Observability - OptiFlow Execution`.
+No [OptiFlow Execution](http://localhost:3001/d/oop-optiflow-execution),
+filtre por estratégia e cenário. Compare status, fila, duração, custo,
+distância, atraso e pedidos sem alocação. Para uma execução específica,
+busque `optimization_run_id` ou `correlation_id` nos logs JSON do OptiFlow.

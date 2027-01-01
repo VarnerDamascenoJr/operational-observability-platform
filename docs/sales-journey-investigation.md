@@ -1,83 +1,76 @@
-# Investigacao da jornada de venda
+# Jornada de venda
 
-Este roteiro usa o dashboard `Operational Observability - Sales Event Journey`
-para responder onde uma venda parou e qual sintoma apareceu.
+## Conectar o Sales
 
-## Pre-requisitos
-
-1. Suba a plataforma:
+Os dois projetos publicam o PostgreSQL na porta **5432**. Para investigar só o
+Sales, deixe essa porta livre e inicie apenas a telemetria na plataforma.
+Se já estiver com a [demo local](../README.md) em execução, encerre a API e
+pare o banco da plataforma com `docker compose stop postgres` antes de prosseguir.
 
 ```bash
 docker compose up -d --wait otel-collector prometheus tempo loki grafana
 ```
 
-2. No `sales-event-project`, suba o fluxo integrado:
+Na raiz do `sales-event-project`, use a mesma sessão para subir os serviços e
+executar os cenários. Assim, os workers recriados também recebem as variáveis
+OTLP. Deixe a stack de monitoramento do Sales desligada para evitar conflitos.
 
 ```bash
-OTEL_ENABLED=true \
-OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
-OTEL_SERVICE_NAMESPACE=portfolio \
-docker compose up --build postgres rabbitmq migrate api worker email-retry-worker
+export OTEL_ENABLED=true
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+export OTEL_SERVICE_NAMESPACE=portfolio
+docker compose up -d --build postgres rabbitmq migrate api worker email-retry-worker
 ```
 
-3. Abra o Grafana em `http://localhost:3001` com `admin` / `admin`.
+A plataforma cria a rede `operational-observability-network`.
+Confira os [alvos do Prometheus](http://localhost:9090/targets) em `development`.
 
-## Venda aprovada
+| Serviço                          | Alvo                      |
+| -------------------------------- | ------------------------- |
+| `sales-event-api`                | `api:8080`                |
+| `sales-event-worker`             | `worker:9091`             |
+| `sales-event-email-retry-worker` | `email-retry-worker:9092` |
 
-1. Crie uma venda com `X-Correlation-ID` conhecido, seguindo o roteiro do
-   `sales-event-project`.
-2. Confirme o pagamento aprovado pelo webhook assinado.
-3. No dashboard, confira:
-   - `Vendas aceitas pela API` aumentou.
-   - `Pagamentos aprovados e recusados` mostra `APPROVED`.
-   - `Outbox por evento, estado e tentativas` mostra `SALE_COMPLETED` publicado.
-   - `Publicacoes RabbitMQ por rota e status` mostra `sale.completed` publicado.
-   - `Mensagens processadas pelos workers` mostra ack nas filas.
-   - `Tickets emitidos` e `Entrega de emails` indicam emissao e tentativa de envio.
-4. Cole o `trace_id` no dashboard e use `Abrir trace no Tempo`.
-5. Cole o `X-Correlation-ID` em `correlation_id` e use
-   `Abrir logs por correlacao no Loki`.
+## Localizar a etapa afetada
 
-Resultado esperado: o trace mostra spans de API, publish RabbitMQ, consume
-RabbitMQ e worker; os logs usam o mesmo `correlation_id`.
+1. [Crie uma venda rastreável](https://github.com/VarnerDamascenoJr/sales-event-project/blob/main/docs/observability-platform-integration.md)
+   com `X-Correlation-ID` conhecido. Guarde o `saleId` e confirme o pagamento
+   pelo webhook assinado.
+2. No [Sales Event Journey](http://localhost:3001/d/oop-sales-event-journey),
+   confira o aceite, a aprovação `APPROVED`, o evento `SALE_COMPLETED` na
+   outbox, a publicação em `sale.completed` e o processamento pelos workers.
+   Siga a emissão do ticket, a entrega do e-mail e, se realizado, o check-in.
+3. Preencha `trace_id` no painel e abra o Tempo. Compare a publicação e o consumo no RabbitMQ.
+   A venda e a reserva podem estar em um trace e o pagamento, a outbox e a
+   entrega em outro. Relacione-os por `correlation_id` e `transaction_id` (`saleId`).
+4. No Loki, filtre pelo metadado da jornada. O corpo OTLP pode ser texto.
+   Usar `| json` nesse caso gera `JSONParserErr`.
 
-O pagamento pode iniciar outro trace por ser uma nova requisicao HTTP. Pesquise
-ambos pelo mesmo `correlation_id` e `transaction_id` (o `saleId`): o trace da
-venda inclui aceite e reserva, enquanto o trace do pagamento pode continuar
-pela outbox ate a emissao do ticket e o envio de email. O teste de integracao
-do Sales verifica esses dois ramos com Collector e Tempo isolados.
-
-## Falha controlada
-
-Use um dos cenarios do `sales-event-project`:
-
-```bash
-scripts/run-failure-scenarios.sh duplicate-payment
-scripts/run-failure-scenarios.sh email-failure
+```logql
+{service_name=~"sales-event-api|sales-event-worker|sales-event-email-retry-worker"} | correlation_id="corr-demo-sale-001"
 ```
 
-No dashboard:
+No Prometheus, confirme o alvo e compare a entrada na API com o processamento.
 
-- Pagamento duplicado aparece em `Pagamentos duplicados idempotentes`.
-- Falha de email aparece em `Entrega de emails` com status de falha ou retry.
-- Problemas de outbox aparecem em `Outbox por evento, estado e tentativas`.
-- Erros HTTP aparecem em `Erros HTTP por rota`.
+```promql
+up{job=~"sales-event-api|sales-event-worker|sales-event-email-retry-worker"}
+http_requests_total{service="sales-event-api",environment="development"}
+worker_messages_processed_total{service="sales-event-worker",environment="development"}
+```
 
-Para investigar, use sempre a mesma ordem:
+## Falhas controladas
 
-1. Identifique o painel que mudou.
-2. Filtre por status, fila, rota ou provider.
-3. Abra o trace no Tempo pelo `trace_id`.
-4. Abra logs correlacionados no Loki pelo `correlation_id`.
-5. Compare o sintoma tecnico com a etapa da jornada: venda, pagamento, outbox,
-   ticket, email ou check-in.
+Use apenas um Sales local descartável. O script altera dados e pode parar
+ou recriar workers. Execute um cenário por vez com
+`scripts/run-failure-scenarios.sh duplicate-payment`, substituindo o argumento
+conforme a tabela.
 
-## Evidencia da demo
+| Argumento           | O que verificar no painel                            |
+| ------------------- | ---------------------------------------------------- |
+| `duplicate-payment` | Pagamento duplicado tratado sem nova emissão         |
+| `delayed-consumer`  | Retomada do processamento após o atraso do worker    |
+| `outbox-retry`      | Estado e tentativas de publicação de `SALE_FAILED`   |
+| `email-failure`     | Falhas de envio e novas tentativas até `DEAD_LETTER` |
 
-Registre:
-
-- `saleId`, `x-correlation-id`, `x-transaction-id` e `trace_id`.
-- Print ou export do dashboard com o painel que mudou.
-- Link ou consulta Tempo do trace.
-- Consulta Loki por `correlation_id`.
-- Consulta Prometheus que comprova o contador ou status usado no diagnostico.
+Registre IDs, intervalo, painel afetado, trace e consultas Loki e Prometheus.
+Ao terminar, pare os serviços do Sales antes de reativar o banco da plataforma.
